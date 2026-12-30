@@ -62,9 +62,9 @@ class ParameterNumber(ErmangizerEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         try:
             await self._identity.coordinator.pump.write_parameter(self._param, value)
+            await self.coordinator.async_refresh_parameter(self._param)
         except PumpUnavailable as exc:
-            raise HomeAssistantError(f"Failed to write {self._param.name}: {exc}") from exc
-        await self.coordinator.async_request_refresh()
+            raise HomeAssistantError(f"Failed to update {self._param.name}: {exc}") from exc
 
 
 async def async_setup_entry(

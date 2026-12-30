@@ -33,6 +33,7 @@ from .const import (
     LAYOUT_AUTO,
 )
 from .layouts import layout_by_id
+from .models import ParamDef
 from .pump import (
     PumpData,
     PumpUnavailable,
@@ -105,6 +106,21 @@ class ErmangizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pump = build_pump(
             layout_by_id(resolved), self.unit_id, self.gateway, self._access_level
         )
+
+    async def async_refresh_parameter(self, param: ParamDef) -> None:
+        """Read back one written parameter and publish its confirmed value.
+
+        A normal refresh is usually a fast cycle and would carry the old
+        parameter cache forward until the next slow poll. Reading just the
+        written register confirms what the controller actually applied without
+        adding a full parameter scan to every write.
+        """
+        raw = await self.pump.read_parameter(param)
+        self._last_parameters = {**self._last_parameters, param.key: raw}
+        self.async_set_updated_data({
+            **self.data,
+            "parameters": self._last_parameters,
+        })
 
     async def _async_update_data(self) -> dict[str, Any]:
         pump = self.pump

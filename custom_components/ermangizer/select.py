@@ -52,9 +52,9 @@ class ParameterSelect(ErmangizerEntity, SelectEntity):
             raise HomeAssistantError(f"Unknown option {option!r} for {self._param.name}")
         try:
             await self._identity.coordinator.pump.write_raw(self._param, raw)
+            await self.coordinator.async_refresh_parameter(self._param)
         except PumpUnavailable as exc:
-            raise HomeAssistantError(f"Failed to write {self._param.name}: {exc}") from exc
-        await self.coordinator.async_request_refresh()
+            raise HomeAssistantError(f"Failed to update {self._param.name}: {exc}") from exc
 
 
 async def async_setup_entry(
