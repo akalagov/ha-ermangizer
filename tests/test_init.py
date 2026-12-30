@@ -1,6 +1,8 @@
 """End-to-end setup against a fake device: entry, coordinator, entities."""
 from __future__ import annotations
 
+from time import monotonic
+
 import pytest
 from pytest_socket import enable_socket
 from homeassistant.components.number import (
@@ -84,6 +86,12 @@ def _by_kind(hass: HomeAssistant, entry, kind: str, index: int = 0):
     return matches[index] if len(matches) > index else None
 
 
+def _defer_slow_poll(entry) -> None:
+    """Keep a normal poll from masking a missing post-write read-back."""
+    coordinator = next(iter(entry.runtime_data.coordinators.values()))
+    coordinator._slow_deadline = monotonic() + 3600
+
+
 async def test_setup_creates_entities(hass: HomeAssistant, entry) -> None:
     assert entry.state.name == "LOADED"
     kinds = {s.entity_id.split(".")[0] for s in _states(hass, entry)}
@@ -120,6 +128,8 @@ async def test_number_writes_a_parameter(hass: HomeAssistant, entry, device) -> 
     # P001 (pressure setpoint) holds 400 -> 4.0, inside its documented range.
     number = _by_name(hass, entry, "number", "Уставка давления")
     assert float(number.state) == pytest.approx(4.0)
+    _defer_slow_poll(entry)
+    device.requests.clear()
     await hass.services.async_call(
         NUMBER_DOMAIN, SERVICE_SET_VALUE,
         {ATTR_ENTITY_ID: number.entity_id, ATTR_VALUE: 3.5}, blocking=True,
@@ -127,17 +137,33 @@ async def test_number_writes_a_parameter(hass: HomeAssistant, entry, device) -> 
     writes = [w for w in device.writes if w[0] == "register"]
     assert writes, "setting a number must write a register"
     assert (number.attributes["min"] <= 3.5 <= number.attributes["max"])
+    assert float(hass.states.get(number.entity_id).state) == pytest.approx(3.5), (
+        "the confirmed value must be visible without waiting for the slow poll"
+    )
+    assert device.requests == [("holding", 1001, 1)], (
+        "only the written register needs an immediate read-back"
+    )
 
 
 async def test_select_writes_the_code(hass: HomeAssistant, entry, device) -> None:
     select = _by_kind(hass, entry, "select")
+    option = next(value for value in select.attributes["options"] if value != select.state)
+    _defer_slow_poll(entry)
     device.writes.clear()
+    device.requests.clear()
     await hass.services.async_call(
         SELECT_DOMAIN, SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: select.entity_id, ATTR_OPTION: select.attributes["options"][0]},
+        {ATTR_ENTITY_ID: select.entity_id, ATTR_OPTION: option},
         blocking=True,
     )
-    assert [w for w in device.writes if w[0] == "register"]
+    writes = [w for w in device.writes if w[0] == "register"]
+    assert writes
+    assert hass.states.get(select.entity_id).state == option, (
+        "the confirmed option must be visible without waiting for the slow poll"
+    )
+    assert device.requests == [("holding", writes[-1][1], 1)], (
+        "only the written register needs an immediate read-back"
+    )
 
 
 async def test_unloading_releases_the_bus(hass: HomeAssistant, entry) -> None:
